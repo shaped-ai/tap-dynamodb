@@ -76,6 +76,41 @@ AWS_AUTH_CONFIG = th.PropertiesList(
 ).to_dict()
 
 
+def _config_or_env(config: dict, config_key: str, *env_keys: str) -> str | None:
+    value = config.get(config_key)
+    if value:
+        return value
+    for key in env_keys:
+        value = os.environ.get(key)
+        if value:
+            return value
+    return None
+
+
+_TAP_DYNAMODB_AUTH_ENV_KEYS = (
+    "TAP_DYNAMODB_USE_AWS_ENV_VARS",
+    "TAP_DYNAMODB_AWS_ACCESS_KEY_ID",
+    "TAP_DYNAMODB_AWS_SECRET_ACCESS_KEY",
+    "TAP_DYNAMODB_AWS_SESSION_TOKEN",
+    "TAP_DYNAMODB_AWS_PROFILE",
+    "TAP_DYNAMODB_AWS_DEFAULT_REGION",
+    "TAP_DYNAMODB_AWS_ENDPOINT_URL",
+    "TAP_DYNAMODB_AWS_ASSUME_ROLE_ARN",
+)
+
+_AWS_AUTH_ENV_KEYS = (
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_PROFILE",
+    "AWS_DEFAULT_REGION",
+)
+
+
+def _env_presence(env_keys: tuple[str, ...]) -> dict[str, str]:
+    return {key: "set" if os.environ.get(key) else "unset" for key in env_keys}
+
+
 _T = t.TypeVar("_T", bound=t.Union[ServiceResource, BaseClient])
 _R = t.TypeVar("_R", bound=ServiceResource)
 _C = t.TypeVar("_C", bound=BaseClient)
@@ -113,8 +148,34 @@ class AWSBotoConnector(t.Generic[_R, _C]):
             self.aws_profile = config.get("aws_profile")
             self.aws_default_region = config.get("aws_default_region")
 
-        self.aws_endpoint_url = config.get("aws_endpoint_url")
+        self.aws_endpoint_url = _config_or_env(
+            config, "aws_endpoint_url", "TAP_DYNAMODB_AWS_ENDPOINT_URL"
+        )
         self.aws_assume_role_arn = config.get("aws_assume_role_arn")
+        self._log_auth_env(config)
+
+    def _log_auth_env(self, config: dict) -> None:
+        self.logger.info(
+            "Incoming TAP_DYNAMODB auth env vars: %s",
+            _env_presence(_TAP_DYNAMODB_AUTH_ENV_KEYS),
+        )
+        self.logger.info(
+            "Incoming AWS auth env vars (used when use_aws_env_vars=true): %s",
+            _env_presence(_AWS_AUTH_ENV_KEYS),
+        )
+        self.logger.info(
+            "Resolved AWS auth settings: use_aws_env_vars=%s, region=%s, "
+            "endpoint_url=%s, profile=%s, assume_role_arn=%s, "
+            "access_key_id=%s, secret_access_key=%s, session_token=%s",
+            config.get("use_aws_env_vars"),
+            self.aws_default_region,
+            self.aws_endpoint_url,
+            self.aws_profile,
+            self.aws_assume_role_arn,
+            "set" if self.aws_access_key_id else "unset",
+            "set" if self.aws_secret_access_key else "unset",
+            "set" if self.aws_session_token else "unset",
+        )
 
     @property
     def config(self) -> dict:
